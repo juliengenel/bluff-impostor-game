@@ -1,6 +1,20 @@
 This is the BLUFF — The Impostor Protocol MVP, built with Next.js and Supabase.
 
-Copy `.env.example` to `.env.local` and fill in the public Supabase URL and anon key before running the app.
+Copy `.env.example` to `.env.local` and fill in the public Supabase URL and publishable key before running the app.
+
+## Supabase setup
+
+The connection helpers are ready in `src/lib/supabase`. The database schema and secure RPC transitions are in `supabase/migrations/20261210120000_bluff_initial_schema.sql`.
+
+In the Supabase dashboard:
+
+1. Enable Anonymous sign-ins under Authentication → Providers.
+2. Open SQL Editor and run the migration file above.
+3. Confirm the tables and policies are created under Table Editor.
+
+If the initial migration was already run before the room-code fix, also run `supabase/migrations/20261210124500_fix_room_code_generation.sql`.
+
+The migration creates the room, player, game, assignment, clue, and vote tables, with RLS enabled. It also creates `create_room`, `join_room`, `start_game`, `submit_clue`, and `cast_vote` RPCs. Never put a `service_role` key in `.env` or browser code.
 
 ## Getting Started
 
