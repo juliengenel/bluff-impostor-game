@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
 
 type Screen = "home" | "lobby" | "round" | "solo";
 type SoloPhase = "clue" | "vote" | "result";
@@ -64,6 +65,10 @@ export default function Home() {
   const [soloTurn, setSoloTurn] = useState(0);
   const [turnSeconds, setTurnSeconds] = useState(40);
   const [turnAnnouncement, setTurnAnnouncement] = useState("");
+  const [liveRoomId, setLiveRoomId] = useState("");
+  const [liveGameId, setLiveGameId] = useState("");
+  const [liveError, setLiveError] = useState("");
+  const supabaseClientRef = useRef<ReturnType<typeof createClient> | null>(null);
   const soloClueRef = useRef(soloClue);
   const currentSoloRound = soloRounds[soloRound - 1];
   const currentTurn = soloTurnOrder[soloTurn];
@@ -81,6 +86,14 @@ export default function Home() {
   useEffect(() => {
     soloClueRef.current = soloClue;
   }, [soloClue]);
+
+  useEffect(() => {
+    const client = createClient();
+    supabaseClientRef.current = client;
+    client.auth.signInAnonymously().then(({ error }) => {
+      if (error) setLiveError("Live multiplayer is unavailable right now. Local demo is still ready.");
+    });
+  }, []);
 
   const advanceSoloTurn = useCallback(() => {
     if (soloTurn < soloTurnOrder.length - 1) {
@@ -131,22 +144,72 @@ export default function Home() {
     return () => window.clearTimeout(botTimer);
   }, [advanceSoloTurn, currentTurn.isUser, screen, soloPhase]);
 
-  function createRoom() {
+  async function createRoom() {
+    const client = supabaseClientRef.current;
+    if (client) {
+      const { data, error } = await client.rpc("create_room", { p_nickname: playerName.trim() || "Guest", p_max_players: 6 });
+      if (!error && data) {
+        setLiveRoomId(data.room_id);
+        setRoomCode(data.code);
+        setLiveError("");
+        setScreen("lobby");
+        return;
+      }
+      setLiveError(error?.message || "Could not create a live room. Local demo remains available.");
+    }
     setRoomCode("K7M2Q");
     setScreen("lobby");
   }
 
-  function joinRoom(event: FormEvent<HTMLFormElement>) {
+  async function joinRoom(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (roomCode.trim().length >= 4 && playerName.trim()) {
+      const client = supabaseClientRef.current;
+      if (client) {
+        const { data, error } = await client.rpc("join_room", { p_code: roomCode.trim().toUpperCase(), p_nickname: playerName.trim() });
+        if (!error && data) {
+          setLiveRoomId(data.room_id);
+          setRoomCode(data.code);
+          setLiveError("");
+          setScreen("lobby");
+          return;
+        }
+        setLiveError(error?.message || "Could not join the live room.");
+      }
       setRoomCode(roomCode.trim().toUpperCase());
       setScreen("lobby");
     }
   }
 
-  function submitClue(event: FormEvent<HTMLFormElement>) {
+  async function startLiveGame() {
+    const client = supabaseClientRef.current;
+    if (client && liveRoomId) {
+      const { data, error } = await client.rpc("start_game", { p_room_id: liveRoomId, p_secret_word: "Lantern" });
+      if (!error && data) {
+        setLiveGameId(data);
+        setLiveError("");
+        setScreen("round");
+        return;
+      }
+      setLiveError(error?.message || "Could not start the live game.");
+      return;
+    }
+    setScreen("round");
+  }
+
+  async function submitClue(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (clue.trim()) setSubmittedClue(true);
+    if (clue.trim()) {
+      const client = supabaseClientRef.current;
+      if (client && liveGameId) {
+        const { error } = await client.rpc("submit_clue", { p_game_id: liveGameId, p_clue: clue.trim() });
+        if (error) {
+          setLiveError(error.message);
+          return;
+        }
+      }
+      setSubmittedClue(true);
+    }
   }
 
   function startSoloDemo() {
@@ -200,6 +263,7 @@ export default function Home() {
         <button className="brand" onClick={() => setScreen("home")}><span className="brand-mark">B</span><span>BLUFF</span></button>
         <span className="prototype-pill">Seoul Builder Day · Local prototype</span>
       </nav>
+      {liveError && <div className="live-error">{liveError}</div>}
       {screen === "solo" && turnAnnouncement && <div className="turn-announcement" key={turnAnnouncement}><div className="announcement-sweep" /><div className="announcement-watermark">TURN</div><div className="announcement-content"><p className="announcement-kicker">BLUFF / LIVE TRANSITION</p><div className="announcement-main">{turnAnnouncement}</div><p className="announcement-sub">Pass the clue. Read the room.</p></div><span className="announcement-spark spark-left" /><span className="announcement-spark spark-right" /></div>}
 
       {screen === "home" && (
@@ -218,7 +282,7 @@ export default function Home() {
       )}
 
       {screen === "lobby" && (
-        <section className="centered-page page-width cinematic-screen lobby-screen"><div className="screen-watermark">ROOM</div><div className="section-heading"><p className="eyebrow">Private room</p><h1>The calm before the bluff.</h1><p>Share this code with your players.</p></div><div className="room-code">{roomCode || "K7M2Q"}</div><div className="lobby-card card-surface"><div className="lobby-header"><span>Players connected</span><strong>{players.length} / 6</strong></div><div className="player-list">{players.map((player) => <div className="player-row" key={player.name}><span className={`avatar ${player.color}`}>{player.name === "Toi" ? "T" : player.name[0]}</span><span>{player.name === "Toi" ? "You" : player.name}{player.name === "Toi" && <small> (you)</small>}</span><em>{player.name === "Toi" ? "Waiting" : "Ready"}</em></div>)}</div><button className="primary-button full-button" onClick={() => setScreen("round")}>Start the round <span>→</span></button><p className="muted-note">Waiting for at least 3 players · local preview</p></div><button className="back-button" onClick={() => setScreen("home")}>← Back to home</button></section>
+        <section className="centered-page page-width cinematic-screen lobby-screen"><div className="screen-watermark">ROOM</div><div className="section-heading"><p className="eyebrow">Private room</p><h1>The calm before the bluff.</h1><p>Share this code with your players.</p></div><div className="room-code">{roomCode || "K7M2Q"}</div><div className="lobby-card card-surface"><div className="lobby-header"><span>Players connected</span><strong>{players.length} / 6</strong></div><div className="player-list">{players.map((player) => <div className="player-row" key={player.name}><span className={`avatar ${player.color}`}>{player.name === "Toi" ? "T" : player.name[0]}</span><span>{player.name === "Toi" ? "You" : player.name}{player.name === "Toi" && <small> (you)</small>}</span><em>{player.name === "Toi" ? "Waiting" : "Ready"}</em></div>)}</div><button className="primary-button full-button" onClick={startLiveGame}>Start the round <span>→</span></button><p className="muted-note">{liveRoomId ? "Live Supabase room" : "Local preview"} · Waiting for at least 3 players</p></div><button className="back-button" onClick={() => setScreen("home")}>← Back to home</button></section>
       )}
 
       {screen === "round" && (
